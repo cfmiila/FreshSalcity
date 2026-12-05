@@ -7,8 +7,7 @@
 <div class="cards-row" style="gap:40px;flex-wrap:wrap;">
   <div class="card" style="min-width:320px;max-width:420px;text-align:center;">
     {% if peca.foto %}
-        {% set foto_limpa = (peca.foto or '').replace('uploads/static/','').replace('static/uploads/', 'uploads/').replace('//', '/').lstrip('/') %}
-        <img src="{{ resolve_foto(foto_limpa) or url_for('static', filename='img/no-image.png') }}" alt="Foto da peça" style="width:100%;max-width:340px;height:260px;object-fit:cover;border-radius:8px;">
+        <img src="{{ resolve_foto(peca.foto) }}" alt="Foto da peça" style="width:100%;max-width:340px;height:260px;object-fit:cover;border-radius:8px;">
         {% endif %}
     <div style="margin:12px 0 4px;font-weight:600;font-size:1.18em;color:#FF2D9B;">{{ peca.descricao or 'Peça sem descrição' }}</div>
     <div class="badge {{ 'b-desconto' if peca.status == 'reservado' else status_badge(peca.status) }}">{{ 'Reservado' if peca.status == 'reservado' else peca.status }}</div>

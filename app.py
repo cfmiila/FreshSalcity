@@ -1,4 +1,5 @@
 import os
+import uuid
 from dotenv import load_dotenv
 
 load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), '.env'))
@@ -55,17 +56,57 @@ def login_required(func):
     return wrapper
 
 
+# --- Fotos: Supabase Storage em produção, pasta static/fotos como fallback local ---
+# O disco do Render é apagado a cada deploy, então as fotos precisam ficar fora do servidor.
+SUPABASE_URL = os.getenv('SUPABASE_URL', '').rstrip('/')
+SUPABASE_SERVICE_KEY = os.getenv('SUPABASE_SERVICE_KEY', '')
+SUPABASE_BUCKET = os.getenv('SUPABASE_BUCKET', 'fotos')
+TIPOS_FOTO = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp'}
+
+
+def storage_ativo():
+    return bool(SUPABASE_URL and SUPABASE_SERVICE_KEY)
+
+
+def enviar_para_storage(conteudo, nome_arquivo, content_type):
+    """Envia o arquivo ao bucket público e devolve a URL pública."""
+    import urllib.request
+    headers = {
+        'apikey': SUPABASE_SERVICE_KEY,
+        'Content-Type': content_type,
+        'cache-control': 'max-age=31536000',  # nomes são únicos, então a foto nunca muda
+        'x-upsert': 'false',
+    }
+    if not SUPABASE_SERVICE_KEY.startswith('sb_'):
+        headers['Authorization'] = f'Bearer {SUPABASE_SERVICE_KEY}'  # chave legada (JWT service_role)
+    req = urllib.request.Request(
+        f'{SUPABASE_URL}/storage/v1/object/{SUPABASE_BUCKET}/{nome_arquivo}',
+        data=conteudo, method='POST', headers=headers,
+    )
+    urllib.request.urlopen(req, timeout=30).close()
+    return f'{SUPABASE_URL}/storage/v1/object/public/{SUPABASE_BUCKET}/{nome_arquivo}'
+
+
 def salvar_foto(arquivo):
     if not arquivo or not arquivo.filename:
         return None
-    nome_seguro = secure_filename(arquivo.filename)
-    extensao = os.path.splitext(nome_seguro)[1].lower()
-    if extensao not in {'.png', '.jpg', '.jpeg', '.webp'}:
+    extensao = os.path.splitext(secure_filename(arquivo.filename))[1].lower()
+    if extensao not in TIPOS_FOTO:
+        flash('Foto ignorada: use uma imagem .jpg, .png ou .webp.', 'error')
         return None
-    nome_arquivo = f"{int(datetime.now().timestamp())}{extensao}"
-    caminho = os.path.join(app.config['UPLOAD_FOLDER'], nome_arquivo)
-    arquivo.save(caminho)
-    return f'/static/fotos/{nome_arquivo}'
+    nome_arquivo = f'{uuid.uuid4().hex}{extensao}'
+
+    if not storage_ativo():
+        arquivo.save(os.path.join(app.config['UPLOAD_FOLDER'], nome_arquivo))
+        return f'/static/fotos/{nome_arquivo}'
+
+    try:
+        return enviar_para_storage(arquivo.read(), nome_arquivo, TIPOS_FOTO[extensao])
+    except Exception as e:
+        detalhe = e.read().decode(errors='replace')[:300] if hasattr(e, 'read') else str(e)
+        app.logger.error('Falha ao enviar foto ao Supabase Storage: %s %s', e, detalhe)
+        flash('A peça foi salva, mas a foto não pôde ser enviada. Tente anexá-la de novo editando a peça.', 'error')
+        return None
 
 
 def numero_peca_automatico(db):

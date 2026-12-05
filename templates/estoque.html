@@ -52,7 +52,7 @@
       <tr class="{{ 'row-parada' if peca in alertas else '' }}">
         <td>
           {% if peca.foto %}
-          <img src="{{ peca.foto }}" alt="Peça {{ peca.numero_peca }}" class="foto-peca">
+          <img src="{{ resolve_foto(peca.foto) }}" alt="Peça {{ peca.numero_peca }}" class="foto-peca">
           {% endif %}
         </td>
         <td>{{ peca.numero_peca }}</td>
