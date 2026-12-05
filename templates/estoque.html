@@ -17,7 +17,7 @@
   <button type="submit" class="btn btn-outline">Importar planilha Excel</button>
 </form>
 <p class="import-ajuda">
-  Colunas lidas do cabeçalho da planilha (em qualquer ordem):
+  Colunas lidas do Excel:
   {% for nome, destino in colunas_importacao %}
     <strong>{{ nome }}</strong> - {{ destino }}{% if not loop.last %} · {% endif %}
   {%- endfor %}.

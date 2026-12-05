@@ -692,9 +692,9 @@ NOMES_COLUNAS = {
     'preco': 'Valor de revenda',
 }
 DESTINO_COLUNAS = {
-    'codigo': 'código da peça',
-    'descricao': 'descrição',
-    'preco': 'preço de venda',
+    'codigo': 'vira o Nº da peça',
+    'descricao': 'vira a Descrição',
+    'preco': 'vira o Preço',
 }
 # Usado no formulário de upload (estoque.html) para mostrar as colunas esperadas
 app.jinja_env.globals['colunas_importacao'] = [
