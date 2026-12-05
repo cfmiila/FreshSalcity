@@ -143,6 +143,31 @@ tr:hover td  { background: #FFF5FB; }
 .login-sub       { font-size: 13px; color: var(--muted); margin-bottom: 28px; }
 .login-box .form-group { margin-bottom: 14px; }
 
+/* Campo de senha com botão de mostrar/ocultar */
+.senha-wrap { position: relative; display: flex; }
+.senha-wrap input { flex: 1; width: 100%; padding-right: 44px !important; }
+.senha-wrap input::-ms-reveal { display: none; }  /* evita um segundo "olho" nativo do Edge */
+.senha-toggle {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.senha-toggle svg[hidden] { display: none; }  /* "hidden" não esconde <svg> sozinho no Chrome */
+.senha-toggle:hover { color: var(--pink); background: var(--pink-light); }
+.senha-toggle:focus-visible { outline: 2px solid var(--pink); outline-offset: 1px; }
+
 img { max-width: 100%; }
 
 /* =========================================================
