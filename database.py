@@ -191,7 +191,7 @@ def init_db():
 
         CREATE TABLE IF NOT EXISTS pecas (
             id                 SERIAL PRIMARY KEY,
-            numero_peca        INTEGER UNIQUE NOT NULL,
+            numero_peca        TEXT UNIQUE NOT NULL,
             categoria_id       INTEGER NOT NULL,
             descricao          TEXT,
             marca              TEXT NOT NULL,
@@ -265,6 +265,10 @@ def init_db():
     # Bancos criados antes da coluna instagram existir: adiciona sem perder dados
     conn.execute("ALTER TABLE clientes ADD COLUMN IF NOT EXISTS instagram TEXT")
 
+    # numero_peca era INTEGER; a planilha usa códigos alfanuméricos (A001, B023).
+    # Converte uma única vez, mantendo os códigos numéricos existentes (12 -> '12').
+    migrar_numero_peca_para_texto(conn)
+
     email = os.getenv('ADMIN_EMAIL', 'admin@freshsalcity.com')
     senha = os.getenv('ADMIN_SENHA', 'fresh2026').encode()
     senha_hash = bcrypt.hashpw(senha, bcrypt.gensalt()).decode()
@@ -318,6 +322,18 @@ def init_db():
     conn.commit()
     conn.close()
     print("Banco criado com sucesso!")
+
+
+def migrar_numero_peca_para_texto(conn):
+    """Idempotente: só altera a coluna se ela ainda não for TEXT. Não faz commit."""
+    tipo = conn.execute(
+        "SELECT data_type FROM information_schema.columns "
+        "WHERE table_schema = current_schema() AND table_name = 'pecas' AND column_name = 'numero_peca'"
+    ).fetchone()
+    if tipo and tipo[0] != 'text':
+        conn.execute("ALTER TABLE pecas ALTER COLUMN numero_peca TYPE TEXT USING numero_peca::text")
+        return True
+    return False
 
 
 def atualizar_cliente(id, nome, whatsapp, email, instagram=None):

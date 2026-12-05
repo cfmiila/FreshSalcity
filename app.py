@@ -110,8 +110,16 @@ def salvar_foto(arquivo):
 
 
 def numero_peca_automatico(db):
-    ultimo = db.execute('SELECT COALESCE(MAX(numero_peca), 0) FROM pecas').fetchone()[0]
-    return int(ultimo) + 1
+    """Próximo código numérico livre. Códigos alfanuméricos (A001) não entram na conta."""
+    ultimo = db.execute(
+        r"SELECT COALESCE(MAX(numero_peca::bigint), 0) FROM pecas WHERE numero_peca ~ '^\d{1,18}$'"
+    ).fetchone()[0]
+    return str(int(ultimo) + 1)
+
+
+# Ordem "natural" de códigos: prefixo de letras, depois tamanho, depois texto
+# (2 antes de 10; A2 antes de A10; números puros antes de códigos com letras)
+ORDEM_CODIGO = r"substring(numero_peca from '^\D*'), length(numero_peca), numero_peca"
 
 
 def para_data(valor):
@@ -311,7 +319,7 @@ def peca_nova():
     categorias = db.execute('SELECT * FROM categorias ORDER BY nome').fetchall()
 
     if request.method == 'POST':
-        numero = request.form.get('numero_peca') or numero_peca_automatico(db)
+        numero = request.form.get('numero_peca', '').strip() or numero_peca_automatico(db)
         categoria_id = request.form.get('categoria_id')
         descricao = request.form.get('descricao', '').strip() or None
         marca = request.form.get('marca', '').strip()
@@ -335,7 +343,7 @@ def peca_nova():
                 ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 ''',
                 (
-                    int(numero), int(categoria_id), descricao, marca, cor, tamanho,
+                    numero, int(categoria_id), descricao, marca, cor, tamanho,
                     estado_conservacao, preco_custo, preco_venda, status, foto,
                     observacoes, data_entrada,
                 ),
@@ -361,7 +369,7 @@ def peca_editar(peca_id):
     categorias = db.execute('SELECT * FROM categorias ORDER BY nome').fetchall()
 
     if request.method == 'POST':
-        numero = request.form.get('numero_peca') or peca['numero_peca']
+        numero = request.form.get('numero_peca', '').strip() or peca['numero_peca']
         categoria_id = request.form.get('categoria_id')
         descricao = request.form.get('descricao', '').strip() or None
         marca = request.form.get('marca', '').strip()
@@ -385,7 +393,7 @@ def peca_editar(peca_id):
                 WHERE id = %s
                 ''',
                 (
-                    int(numero), int(categoria_id), descricao, marca, cor, tamanho,
+                    numero, int(categoria_id), descricao, marca, cor, tamanho,
                     estado_conservacao, preco_custo, preco_venda, status, foto,
                     observacoes, peca_id,
                 ),
@@ -528,7 +536,7 @@ def venda_nova():
     db = get_db()
     clientes = db.execute('SELECT * FROM clientes ORDER BY nome').fetchall()
     pecas_disponiveis = db.execute(
-        "SELECT * FROM pecas WHERE status = 'disponivel' ORDER BY numero_peca ASC"
+        "SELECT * FROM pecas WHERE status = 'disponivel' ORDER BY " + ORDEM_CODIGO
     ).fetchall()
 
     if request.method == 'POST':
@@ -627,7 +635,7 @@ def troca():
         flash('Troca registrada com sucesso.', 'success')
         return redirect(url_for('troca'))
 
-    pecas_disponiveis = db.execute("SELECT * FROM pecas WHERE status = 'disponivel' ORDER BY numero_peca ASC").fetchall()
+    pecas_disponiveis = db.execute("SELECT * FROM pecas WHERE status = 'disponivel' ORDER BY " + ORDEM_CODIGO).fetchall()
     return render_template('troca_form.html', itens_vendidos=itens_vendidos, pecas_disponiveis=pecas_disponiveis, today=date.today().isoformat())
 
 
@@ -667,19 +675,20 @@ def _celula_vazia(valor):
 
 
 CODIGO_INVALIDO = object()
+CODIGO_TAMANHO_MAXIMO = 50  # acima disso provavelmente é texto na coluna errada
 
 
 def _normalizar_codigo(valor):
-    """numero_peca é INTEGER. Excel devolve códigos numéricos como float (12.0) -> 12.
-    Retorna None se vazio e CODIGO_INVALIDO se não for um inteiro."""
+    """Código da peça como texto: aceita alfanuméricos (A001, B023) e números.
+    Excel devolve códigos numéricos como float (12.0) -> '12'.
+    Retorna None se vazio e CODIGO_INVALIDO se for longo demais para ser um código."""
     if _celula_vazia(valor):
         return None
-    if isinstance(valor, float):
-        return int(valor) if valor.is_integer() else CODIGO_INVALIDO
-    if isinstance(valor, int):
-        return valor
-    texto = str(valor).strip()
-    return int(texto) if texto.isdigit() else CODIGO_INVALIDO
+    if isinstance(valor, float) and valor.is_integer():
+        texto = str(int(valor))
+    else:
+        texto = str(valor).strip()
+    return texto if len(texto) <= CODIGO_TAMANHO_MAXIMO else CODIGO_INVALIDO
 
 
 def _valor_planilha(valor):
@@ -802,7 +811,8 @@ def importar_excel():
     if sem_codigo:
         mensagem += f' {len(sem_codigo)} linha(s) sem código ignorada(s) (linhas {_amostra(sem_codigo)}).'
     if codigo_invalido:
-        mensagem += f' {len(codigo_invalido)} linha(s) com código não numérico ignorada(s) (linhas {_amostra(codigo_invalido)}).'
+        mensagem += (f' {len(codigo_invalido)} linha(s) ignorada(s) com código de mais de '
+                     f'{CODIGO_TAMANHO_MAXIMO} caracteres (linhas {_amostra(codigo_invalido)}).')
     flash(mensagem, 'success')
     return redirect(url_for('estoque'))
 

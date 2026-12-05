@@ -9,8 +9,8 @@
   <form method="post" enctype="multipart/form-data">
     <div class="form-grid">
       <div class="form-group">
-        <label for="numero_peca">Número da peça</label>
-        <input type="number" id="numero_peca" name="numero_peca" value="{{ peca.numero_peca if peca else '' }}" placeholder="Auto">
+        <label for="numero_peca">Número / código da peça</label>
+        <input type="text" id="numero_peca" name="numero_peca" maxlength="50" value="{{ peca.numero_peca if peca else '' }}" placeholder="Automático (ou ex.: A001)">
       </div>
       <div class="form-group">
         <label for="categoria_id">Categoria</label>
