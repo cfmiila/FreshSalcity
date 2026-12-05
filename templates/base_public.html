@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <title>freshsalcity</title>
+</head>
+<body>
+{# Layout da área pública (vitrine): mesma topbar do painel, mas sem a sidebar administrativa #}
+<nav class="topbar-publica" style="display:flex;justify-content:space-between;align-items:center;padding:10px 20px;background:#fff; border-bottom: 2px solid #FF2D9B;">
+  <div style="display:flex;gap:14px;align-items:center;">
+    <a href="{{ url_for('vitrine') }}" style="display:flex;align-items:center;">
+      <img src="{{ url_for('static', filename='logo.png') }}" alt="freshsalcity" width="44" height="44" style="border-radius:50%;">
+    </a>
+    <a href="{{ url_for('vitrine') }}" class="nav-link" style="background:#FF2D9B;color:#fff;border-radius:40px;padding:8px 24px;font-weight:600;"> Vitrine Pública</a>
+  </div>
+  <div style="display:flex;gap:16px;align-items:center;font-size:1em;">
+    {% if session.get('usuario_id') %}
+      <a href="{{ url_for('dashboard') }}" class="nav-link" style="background:#111;color:#fff;border-radius:20px;padding:7px 18px;font-weight:500;">Painel do Brechó</a>
+      <a href="{{ url_for('logout') }}" class="nav-link" style="font-weight:500;">Sair</a>
+    {% else %}
+      <a href="{{ url_for('login') }}" class="nav-link" style="background:#fff1f9;color:#FF2D9B;border-radius:40px;padding:8px 14px;border:1px solid #FF2D9B;font-weight:600;">Área do Brechó (Login)</a>
+    {% endif %}
+  </div>
+</nav>
+
+<main class="main-content" style="max-width:1200px;margin:0 auto;padding-top:24px;padding-bottom:90px;">
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% for category, message in messages %}
+      <div class="alert-bar {{ 'alert-error' if category == 'error' else 'alert-success' }}">{{ message }}</div>
+    {% endfor %}
+  {% endwith %}
+  {% block content %}{% endblock %}
+</main>
+
+<div class="wave-footer">
+<svg viewBox="0 0 1200 120" preserveAspectRatio="none">
+<path d="M0,0 C150,90 350,-40 500,60 C650,160 900,10 1200,40 L1200,120 L0,120 Z" fill="#80cbc4"></path>
+<path d="M0,20 C180,100 330,-20 520,70 C670,140 880,20 1200,50 L1200,120 L0,120 Z" fill="#90caf9"></path>
+<path d="M0,40 C200,110 310,0 540,80 C690,120 860,30 1200,60 L1200,120 L0,120 Z" fill="#ce93d8"></path>
+<path d="M0,60 C220,120 290,20 560,90 C710,100 840,40 1200,70 L1200,120 L0,120 Z" fill="#FF2D9B"></path>
+</svg>
+</div>
+<style>
+.wave-footer {
+position: fixed;
+bottom: 0;
+left: 0;
+width: 100%;
+overflow: hidden;
+line-height: 0;
+pointer-events: none;
+z-index: 10;
+}
+.wave-footer svg {
+position: relative;
+display: block;
+width: calc(100% + 1.3px);
+height: 60px;
+}
+</style>
+</body>
+</html>
