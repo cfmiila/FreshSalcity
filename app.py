@@ -1,11 +1,15 @@
 import os
-import sqlite3
+from dotenv import load_dotenv
+
+load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), '.env'))
+
 from datetime import date, datetime
 from functools import wraps
 from io import BytesIO
 from flask import Flask, render_template, request, redirect, url_for, flash, send_from_directory
 
 import bcrypt
+import psycopg2
 from flask import (
     Flask,
     flash,
@@ -20,23 +24,18 @@ from flask import (
 from werkzeug.utils import secure_filename
 
 
-from database import init_db
+from database import init_db, conectar
 
 app = Flask(__name__)
 app.secret_key = os.getenv('SECRET_KEY', 'freshsalcity-secret-dev')
 app.config['UPLOAD_FOLDER'] = os.path.join(app.static_folder, 'fotos')
-app.config['DATABASE'] = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'freshsalcity.db')
 app.config['TAXA_LOCAL_SSA'] = os.getenv('TAXA_LOCAL_SSA', '30')
 os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
 
 
 def get_db():
     if 'db' not in g:
-        conn = sqlite3.connect(app.config['DATABASE'], timeout=10)
-        conn.row_factory = sqlite3.Row
-        conn.execute('PRAGMA foreign_keys = ON')
-        conn.execute('PRAGMA journal_mode = WAL')  # Melhor manuseio concorrência sqlite
-        g.db = conn
+        g.db = conectar()
     return g.db
 
 
@@ -74,11 +73,20 @@ def numero_peca_automatico(db):
     return int(ultimo) + 1
 
 
-def calcular_dias(data_text):
-    if not data_text:
+def para_data(valor):
+    """PostgreSQL devolve colunas DATE como date; formulários enviam 'AAAA-MM-DD'."""
+    if isinstance(valor, datetime):
+        return valor.date()
+    if isinstance(valor, date):
+        return valor
+    return datetime.strptime(str(valor), '%Y-%m-%d').date()
+
+
+def calcular_dias(data_valor):
+    if not data_valor:
         return 0
     try:
-        return (date.today() - datetime.strptime(data_text, '%Y-%m-%d').date()).days
+        return (date.today() - para_data(data_valor)).days
     except ValueError:
         return 0
 
@@ -120,7 +128,7 @@ def login():
         email = request.form.get('email', '').strip().lower()
         senha = request.form.get('senha', '')
         db = get_db()
-        usuario = db.execute('SELECT * FROM usuarios WHERE email = ?', (email,)).fetchone()
+        usuario = db.execute('SELECT * FROM usuarios WHERE email = %s', (email,)).fetchone()
 
         if usuario and bcrypt.checkpw(senha.encode('utf-8'), usuario['senha'].encode('utf-8')):
             session.clear()
@@ -172,7 +180,7 @@ def dashboard():
         SELECT p.*, c.nome AS categoria
         FROM pecas p
         JOIN categorias c ON c.id = p.categoria_id
-        WHERE p.status = 'disponivel' AND date('now') - date(p.data_entrada) > 60
+        WHERE p.status = 'disponivel' AND CURRENT_DATE - p.data_entrada > 60
         ORDER BY p.data_entrada ASC
         """
     ).fetchall()
@@ -207,12 +215,12 @@ def estoque():
     params = []
 
     if status_atual:
-        query += ' AND p.status = ?'
+        query += ' AND p.status = %s'
         params.append(status_atual)
 
     if busca:
         termo = f'%{busca}%'
-        query += ' AND (p.descricao LIKE ? OR p.marca LIKE ? OR CAST(p.numero_peca AS TEXT) LIKE ? OR c.nome LIKE ?)'
+        query += ' AND (p.descricao ILIKE %s OR p.marca ILIKE %s OR CAST(p.numero_peca AS TEXT) ILIKE %s OR c.nome ILIKE %s)'
         params.extend([termo, termo, termo, termo])
 
     query += ' ORDER BY p.data_entrada DESC'
@@ -250,7 +258,7 @@ def peca_nova():
                     numero_peca, categoria_id, descricao, marca, cor, tamanho,
                     estado_conservacao, preco_custo, preco_venda, status, foto,
                     observacoes, data_entrada
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 ''',
                 (
                     int(numero), int(categoria_id), descricao, marca, cor, tamanho,
@@ -259,7 +267,7 @@ def peca_nova():
                 ),
             )
             db.commit()
-        except (ValueError, TypeError, sqlite3.IntegrityError):
+        except (ValueError, TypeError, psycopg2.IntegrityError):
             db.rollback()
             flash('Confira os dados da peça. O número deve ser único.', 'error')
             return render_template('peca_form.html', peca=None, categorias=categorias), 400
@@ -272,7 +280,7 @@ def peca_nova():
 @login_required
 def peca_editar(peca_id):
     db = get_db()
-    peca = db.execute('SELECT * FROM pecas WHERE id = ?', (peca_id,)).fetchone()
+    peca = db.execute('SELECT * FROM pecas WHERE id = %s', (peca_id,)).fetchone()
     if not peca:
         return redirect(url_for('estoque'))
 
@@ -297,10 +305,10 @@ def peca_editar(peca_id):
             db.execute(
                 '''
                 UPDATE pecas
-                SET numero_peca = ?, categoria_id = ?, descricao = ?, marca = ?, cor = ?, tamanho = ?,
-                    estado_conservacao = ?, preco_custo = ?, preco_venda = ?, status = ?, foto = ?,
-                    observacoes = ?
-                WHERE id = ?
+                SET numero_peca = %s, categoria_id = %s, descricao = %s, marca = %s, cor = %s, tamanho = %s,
+                    estado_conservacao = %s, preco_custo = %s, preco_venda = %s, status = %s, foto = %s,
+                    observacoes = %s
+                WHERE id = %s
                 ''',
                 (
                     int(numero), int(categoria_id), descricao, marca, cor, tamanho,
@@ -309,7 +317,7 @@ def peca_editar(peca_id):
                 ),
             )
             db.commit()
-        except (ValueError, TypeError, sqlite3.IntegrityError):
+        except (ValueError, TypeError, psycopg2.IntegrityError):
             db.rollback()
             flash('Confira os dados da peça. O número deve ser único.', 'error')
             return render_template('peca_form.html', peca=peca, categorias=categorias), 400
@@ -352,7 +360,7 @@ def cliente_novo():
 
         db = get_db()
         db.execute(
-            'INSERT INTO clientes (nome, whatsapp, email, instagram, data_cadastro) VALUES (?, ?, ?, ?, ?)',
+            'INSERT INTO clientes (nome, whatsapp, email, instagram, data_cadastro) VALUES (%s, %s, %s, %s, %s)',
             (nome, whatsapp, email, instagram, data_cadastro),
         )
         db.commit()
@@ -363,12 +371,11 @@ def cliente_novo():
 @app.route('/clientes/deletar/<int:id>', methods=['POST'])
 @login_required
 def deletar_cliente_route(id):
-    import sqlite3
     from database import deletar_cliente
     try:
         deletar_cliente(id)
         flash('Cliente excluído com sucesso!', 'success')
-    except sqlite3.IntegrityError:
+    except psycopg2.IntegrityError:
         flash('Não foi possível excluir o cliente pois ele possui registros vinculados.', 'error')
     return redirect(url_for('clientes'))
 
@@ -376,7 +383,7 @@ def deletar_cliente_route(id):
 @login_required
 def cliente_editar(id):
     db = get_db()
-    cliente = db.execute("SELECT * FROM clientes WHERE id = ?", (id,)).fetchone()
+    cliente = db.execute("SELECT * FROM clientes WHERE id = %s", (id,)).fetchone()
     if not cliente:
         flash('Cliente não encontrado.', 'error')
         return redirect(url_for('clientes'))
@@ -391,7 +398,7 @@ def cliente_editar(id):
             db.commit()
             flash('Cliente atualizado com sucesso.', 'success')
             return redirect(url_for('clientes'))
-        except sqlite3.IntegrityError:
+        except psycopg2.IntegrityError:
             db.rollback()
             flash('Erro ao atualizar cliente. Dados duplicados?', 'error')
     return render_template('cliente_form.html', cliente=cliente, today=cliente['data_cadastro'] if cliente else None, edicao=True)
@@ -409,7 +416,7 @@ def vendas():
         FROM vendas v
         LEFT JOIN clientes c ON c.id = v.cliente_id
         LEFT JOIN itens_venda iv ON iv.venda_id = v.id
-        GROUP BY v.id
+        GROUP BY v.id, c.nome
         ORDER BY v.data_venda DESC
         '''
     ).fetchall()
@@ -421,15 +428,15 @@ def vendas():
 def venda_editar(id):
     from database import atualizar_venda
     db = get_db()
-    venda = db.execute("SELECT * FROM vendas WHERE id = ?", (id,)).fetchone()
+    venda = db.execute("SELECT * FROM vendas WHERE id = %s", (id,)).fetchone()
     clientes = db.execute("SELECT * FROM clientes ORDER BY nome").fetchall()
     if not venda:
         flash('Venda não encontrada.', 'error')
         return redirect(url_for('vendas'))
     if request.method == 'POST':
         try:
-            cliente_id = request.form.get('cliente_id')
-            data_venda = request.form.get('data_venda')
+            cliente_id = int(request.form['cliente_id']) if request.form.get('cliente_id') else None
+            data_venda = request.form.get('data_venda') or venda['data_venda']
             tipo_frete = request.form.get('tipo_frete')
             valor_frete = float(request.form.get('valor_frete', 0) or 0)
             status_venda = request.form.get('status_venda')
@@ -437,7 +444,7 @@ def venda_editar(id):
             atualizar_venda(id, cliente_id, data_venda, tipo_frete, valor_frete, status_venda, observacoes)
             flash('Venda atualizada com sucesso!', 'success')
             return redirect(url_for('vendas'))
-        except sqlite3.Error:
+        except psycopg2.Error:
             flash('Erro ao atualizar a venda.', 'error')
     return render_template('venda_form.html', venda=venda, clientes=clientes, edicao=True)
 
@@ -464,43 +471,25 @@ def venda_nova():
             return redirect(url_for('venda_nova'))
 
         data_venda = request.form.get('data_venda') or date.today().isoformat()
-        db.execute(
-            'INSERT INTO vendas (cliente_id, data_venda, tipo_frete, valor_frete, status_venda, observacoes) VALUES (?, ?, ?, ?, ?, ?)',
+        venda_id = db.execute(
+            'INSERT INTO vendas (cliente_id, data_venda, tipo_frete, valor_frete, status_venda, observacoes) VALUES (%s, %s, %s, %s, %s, %s) RETURNING id',
             (int(cliente_id), data_venda, tipo_frete, valor_frete, 'pendente', request.form.get('observacoes', '')),
-        )
-        venda_id = db.execute('SELECT last_insert_rowid() AS id').fetchone()['id']
+        ).fetchone()['id']
 
         for peca_id in pecas_selecionadas:
-            peca = db.execute('SELECT * FROM pecas WHERE id = ?', (int(peca_id),)).fetchone()
+            peca = db.execute('SELECT * FROM pecas WHERE id = %s', (int(peca_id),)).fetchone()
             if not peca:
                 continue
             preco = float(request.form.get(f'preco_{peca_id}', peca['preco_venda']) or peca['preco_venda'])
             db.execute(
-                'INSERT INTO itens_venda (venda_id, peca_id, preco_vendido) VALUES (?, ?, ?)',
+                'INSERT INTO itens_venda (venda_id, peca_id, preco_vendido) VALUES (%s, %s, %s)',
                 (int(venda_id), int(peca_id), preco),
             )
             db.execute(
-                "UPDATE pecas SET status = 'vendida', data_venda = ? WHERE id = ?",
+                "UPDATE pecas SET status = 'vendida', data_venda = %s WHERE id = %s",
                 (data_venda, int(peca_id)),
             )
-        # Calcule valor dos itens (peças vendidas nesta venda)
-        valor_itens = 0.0
-        for peca_id in pecas_selecionadas:
-            preco = float(request.form.get(f'preco_{peca_id}', 0))
-            valor_itens += preco
-
-        valor_total_venda = valor_itens + valor_frete
-        db.execute(
-            '''
-            UPDATE clientes
-            SET
-                total_compras = COALESCE(total_compras, 0) + 1,
-                valor_total_gasto = COALESCE(valor_total_gasto, 0) + ?,
-                ultima_compra = ?
-            WHERE id = ?
-            ''',
-            (valor_total_venda, data_venda, int(cliente_id))
-        )
+        # Totais do cliente (compras, gasto, última compra) são calculados na listagem /clientes
         db.commit()
         return redirect(url_for('vendas'))
 
@@ -538,7 +527,7 @@ def troca():
             FROM itens_venda iv
             JOIN vendas v ON v.id = iv.venda_id
             JOIN pecas p ON p.id = iv.peca_id
-            WHERE iv.id = ?
+            WHERE iv.id = %s
             ''',
             (int(item_venda_id),),
         ).fetchone()
@@ -547,18 +536,18 @@ def troca():
             flash('Item de venda não encontrado.', 'error')
             return redirect(url_for('troca'))
 
-        dias = (datetime.strptime(data_devolucao, '%Y-%m-%d').date() - datetime.strptime(item['data_venda'], '%Y-%m-%d').date()).days
+        dias = (para_data(data_devolucao) - para_data(item['data_venda'])).days
         if dias > 7:
             flash('Troca não permitida: o prazo máximo é de 7 dias corridos.', 'error')
             return redirect(url_for('troca'))
 
         db.execute(
-            'INSERT INTO trocas (item_venda_id, data_devolucao, peca_nova_id, diferenca_valor, observacoes) VALUES (?, ?, ?, ?, ?)',
+            'INSERT INTO trocas (item_venda_id, data_devolucao, peca_nova_id, diferenca_valor, observacoes) VALUES (%s, %s, %s, %s, %s)',
             (int(item_venda_id), data_devolucao, int(peca_nova_id) if peca_nova_id else None, diferenca_valor, observacoes),
         )
 
         if peca_nova_id:
-            db.execute("UPDATE pecas SET status = 'vendida' WHERE id = ?", (int(peca_nova_id),))
+            db.execute("UPDATE pecas SET status = 'vendida' WHERE id = %s", (int(peca_nova_id),))
 
         db.commit()
         flash('Troca registrada com sucesso.', 'success')
@@ -578,11 +567,10 @@ def trocas_redirect():
 @login_required
 def deletar_peca_route(id):
     from database import deletar_peca
-    import sqlite3
     try:
         deletar_peca(id)
         flash('Peça excluída com sucesso!', 'success')
-    except sqlite3.Error:
+    except psycopg2.Error:
         flash('Não foi possível excluir esta peça. Verifique se ela está vinculada a uma venda ou movimento.', 'error')
     return redirect(url_for('estoque'))
 
@@ -604,16 +592,20 @@ def _celula_vazia(valor):
     return valor is None or (isinstance(valor, str) and not valor.strip())
 
 
+CODIGO_INVALIDO = object()
+
+
 def _normalizar_codigo(valor):
-    """Excel costuma devolver códigos numéricos como float (12.0) -> 12."""
+    """numero_peca é INTEGER. Excel devolve códigos numéricos como float (12.0) -> 12.
+    Retorna None se vazio e CODIGO_INVALIDO se não for um inteiro."""
     if _celula_vazia(valor):
         return None
-    if isinstance(valor, float) and valor.is_integer():
-        return int(valor)
-    if isinstance(valor, (int, float)):
+    if isinstance(valor, float):
+        return int(valor) if valor.is_integer() else CODIGO_INVALIDO
+    if isinstance(valor, int):
         return valor
     texto = str(valor).strip()
-    return int(texto) if texto.isdigit() else texto
+    return int(texto) if texto.isdigit() else CODIGO_INVALIDO
 
 
 def _valor_planilha(valor):
@@ -670,7 +662,7 @@ def importar_excel():
         return redirect(url_for('estoque'))
 
     db = get_db()
-    categoria = db.execute('SELECT id FROM categorias WHERE nome = ?', (IMPORT_CATEGORIA_PADRAO,)).fetchone() \
+    categoria = db.execute('SELECT id FROM categorias WHERE nome = %s', (IMPORT_CATEGORIA_PADRAO,)).fetchone() \
         or db.execute('SELECT id FROM categorias ORDER BY id LIMIT 1').fetchone()
     if not categoria:
         flash('Cadastre ao menos uma categoria antes de importar.', 'error')
@@ -678,6 +670,7 @@ def importar_excel():
 
     inseridas = atualizadas = 0
     sem_codigo = []
+    codigo_invalido = []
     hoje = date.today().isoformat()
 
     try:
@@ -690,16 +683,19 @@ def importar_excel():
                 # Sem código não há como fazer upsert com segurança (ex.: linha de total no rodapé)
                 sem_codigo.append(numero_linha)
                 continue
+            if codigo is CODIGO_INVALIDO:
+                codigo_invalido.append(numero_linha)
+                continue
 
             descricao = None if _celula_vazia(descricao) else str(descricao).strip()
             preco_custo = _valor_planilha(compra)
             preco_venda = _valor_planilha(revenda)
 
-            existente = db.execute('SELECT id FROM pecas WHERE numero_peca = ?', (codigo,)).fetchone()
+            existente = db.execute('SELECT id FROM pecas WHERE numero_peca = %s', (codigo,)).fetchone()
             if existente:
                 # Status não é alterado: uma peça já vendida/reservada não deve voltar ao estoque por reimportação.
                 db.execute(
-                    'UPDATE pecas SET descricao = COALESCE(?, descricao), preco_custo = ?, preco_venda = ? WHERE id = ?',
+                    'UPDATE pecas SET descricao = COALESCE(%s, descricao), preco_custo = %s, preco_venda = %s WHERE id = %s',
                     (descricao, preco_custo, preco_venda, existente['id']),
                 )
                 atualizadas += 1
@@ -710,7 +706,7 @@ def importar_excel():
                         numero_peca, categoria_id, descricao, marca, cor, tamanho,
                         estado_conservacao, preco_custo, preco_venda, status,
                         observacoes, data_entrada
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'disponivel', ?, ?)
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'disponivel', %s, %s)
                     ''',
                     (
                         codigo, categoria['id'], descricao, IMPORT_PADRAO_TEXTO, IMPORT_PADRAO_TEXTO,
@@ -720,16 +716,19 @@ def importar_excel():
                 )
                 inseridas += 1
         db.commit()
-    except sqlite3.Error:
+    except psycopg2.Error:
         db.rollback()
         app.logger.exception('Falha ao gravar importação')
         flash('Erro ao gravar os dados da planilha. Nenhuma alteração foi salva.', 'error')
         return redirect(url_for('estoque'))
 
     mensagem = f'Importação concluída: {inseridas} peça(s) nova(s), {atualizadas} atualizada(s).'
+    def _amostra(linhas_puladas):
+        return ', '.join(map(str, linhas_puladas[:10])) + ('…' if len(linhas_puladas) > 10 else '')
     if sem_codigo:
-        amostra = ', '.join(map(str, sem_codigo[:10])) + ('…' if len(sem_codigo) > 10 else '')
-        mensagem += f' {len(sem_codigo)} linha(s) sem código ignorada(s) (linhas {amostra}).'
+        mensagem += f' {len(sem_codigo)} linha(s) sem código ignorada(s) (linhas {_amostra(sem_codigo)}).'
+    if codigo_invalido:
+        mensagem += f' {len(codigo_invalido)} linha(s) com código não numérico ignorada(s) (linhas {_amostra(codigo_invalido)}).'
     flash(mensagem, 'success')
     return redirect(url_for('estoque'))
 
@@ -782,7 +781,7 @@ def health():
 
 
 # Error Handlers globais Flask (conforme diretriz)
-@app.errorhandler(sqlite3.IntegrityError)
+@app.errorhandler(psycopg2.IntegrityError)
 def handle_integrity_error(e):
     flash('Operação inválida. Dados duplicados, inexistentes ou violação de restrição.', 'error')
     return render_template('erro.html', erro=e), 400
@@ -822,10 +821,10 @@ def vitrine():
     query = "SELECT p.*, c.nome as categoria_nome FROM pecas p LEFT JOIN categorias c ON p.categoria_id = c.id WHERE p.status='disponivel'"
     params = []
     if filtro_categoria:
-        query += " AND p.categoria_id = ?"
+        query += " AND p.categoria_id = %s"
         params.append(filtro_categoria)
     if termo:
-        query += " AND (p.descricao LIKE ? OR p.marca LIKE ?)"
+        query += " AND (p.descricao ILIKE %s OR p.marca ILIKE %s)"
         params.extend([f"%{termo}%", f"%{termo}%"])
     query += " ORDER BY p.data_entrada DESC"
     pecas = db.execute(query, params).fetchall()
@@ -834,14 +833,14 @@ def vitrine():
 @app.route("/vitrine/produto/<int:peca_id>", methods=["GET", "POST"])
 def produto_detalhe(peca_id):
     db = get_db()
-    peca = db.execute("SELECT p.*, c.nome as categoria FROM pecas p LEFT JOIN categorias c ON p.categoria_id = c.id WHERE p.id=?", (peca_id,)).fetchone()
-    comentarios = db.execute("SELECT * FROM comentarios_pecas WHERE peca_id=? ORDER BY data_criacao DESC", (peca_id,)).fetchall()
+    peca = db.execute("SELECT p.*, c.nome as categoria FROM pecas p LEFT JOIN categorias c ON p.categoria_id = c.id WHERE p.id=%s", (peca_id,)).fetchone()
+    comentarios = db.execute("SELECT * FROM comentarios_pecas WHERE peca_id=%s ORDER BY data_criacao DESC", (peca_id,)).fetchall()
     if request.method == "POST":
         autor_nome = request.form.get("autor_nome", "").strip()
         autor_contato = request.form.get("autor_contato", "").strip()
         mensagem = request.form.get("mensagem", "").strip()
         if autor_nome and mensagem:
-            db.execute("INSERT INTO comentarios_pecas (peca_id, autor_nome, autor_contato, mensagem) VALUES (?, ?, ?, ?)",
+            db.execute("INSERT INTO comentarios_pecas (peca_id, autor_nome, autor_contato, mensagem) VALUES (%s, %s, %s, %s)",
                        (peca_id, autor_nome, autor_contato, mensagem))
             db.commit()
             flash("Comentário enviado!", "success")
@@ -856,9 +855,9 @@ def reservar_peca(peca_id):
     if not nome or not whatsapp:
         flash("Preencha nome e WhatsApp para reservar.", "error")
         return redirect(url_for("produto_detalhe", peca_id=peca_id))
-    db.execute("INSERT INTO reservas_pecas (peca_id, cliente_nome, cliente_whatsapp) VALUES (?, ?, ?)",
+    db.execute("INSERT INTO reservas_pecas (peca_id, cliente_nome, cliente_whatsapp) VALUES (%s, %s, %s)",
                (peca_id, nome, whatsapp))
-    db.execute("UPDATE pecas SET status='reservado' WHERE id=?", (peca_id,))
+    db.execute("UPDATE pecas SET status='reservado' WHERE id=%s", (peca_id,))
     db.commit()
     flash("Reserva registrada! Aguarde nosso contato.", "success")
     return redirect(url_for("produto_detalhe", peca_id=peca_id))
@@ -874,7 +873,7 @@ os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 def admin_responder_comentario(id):
     resposta = request.form.get("resposta_admin", "").strip()
     db = get_db()
-    db.execute("UPDATE comentarios_pecas SET resposta_admin = ? WHERE id = ?", (resposta, id))
+    db.execute("UPDATE comentarios_pecas SET resposta_admin = %s WHERE id = %s", (resposta, id))
     db.commit()
     flash("Resposta enviada!", "success")
     return redirect(request.referrer or url_for("dashboard"))

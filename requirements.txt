@@ -4,3 +4,4 @@ python-dotenv
 weasyprint
 openpyxl
 xlrd
+psycopg2-binary
