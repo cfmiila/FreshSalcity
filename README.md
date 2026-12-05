@@ -1,6 +1,6 @@
 # FreshSalCity — Gestão Integrada de Brechó e Moda Circular
 
-Sistema completo para brechós, moda circular e projetos de economia colaborativa: gere clientes, estoque de peças, vendas, desapegos da comunidade, moderação e Vitrine Pública em um só lugar.
+Sistema completo para brechós, moda circular e projetos de economia colaborativa: gere clientes, estoque de peças, vendas e Vitrine Pública em um só lugar.
 
 ---
 
@@ -11,11 +11,6 @@ Sistema completo para brechós, moda circular e projetos de economia colaborativ
   - Controle de vendas (inclui gestão de clientes, atualização automática de históricos/totais, status de envio/frete)
   - CRM de clientes: cadastro, busca, histórico dinâmico de compras, gasto total, última compra
   - Relatórios gerenciais (faturamento, peças paradas, BI)
-
-- **Comunidade & Desapego Colaborativo**
-  - Formulário público para envio fácil de peças da comunidade
-  - Moderação/administração de desapegos: aprovar, recusar, editar descrição, preço, categoria
-  - Aprovação automática publica a peça na Vitrine Circular
 
 - **Vitrine Circular Pública**
   - Catálogo online de peças disponíveis (apenas status 'disponivel')
@@ -65,7 +60,7 @@ Sistema completo para brechós, moda circular e projetos de economia colaborativ
 ├── static/
 │   ├── style.css
 │   ├── logo.png
-│   └── uploads/         # Imagens dos desapegos/comunidade
+│   └── uploads/         # Imagens enviadas
 │   └── fotos/           # Fotos de peças do brechó
 ├── templates/           # Templates Jinja2 (HTML)
 │   ├── base.html
@@ -75,7 +70,6 @@ Sistema completo para brechós, moda circular e projetos de economia colaborativ
 │   ├── vendas.html
 │   ├── relatorios.html
 │   ├── vitrine.html
-│   ├── desapegar_form.html
 │   └── ...
 ├── freshsalcity.db      # Banco de dados SQLite (aparece só após rodar)
 ```
@@ -88,4 +82,4 @@ Contribuições são bem-vindas! Veja o código, adapte para o seu brechó, faç
 
 ---
 
-Projeto desenvolvido por Fresh SalCity — Moda Circular & Sustentável
+Projeto desenvolvido por Camila Santos

@@ -22,7 +22,7 @@
   </div>
   <div class="metric metric-accent">
     <div class="metric-label">Faturamento</div>
-    <div class="metric-val">R$ {{ '%.2f'|format(faturamento) }}</div>
+    <div class="metric-val">{{ faturamento|moeda }}</div>
   </div>
 </div>
 
