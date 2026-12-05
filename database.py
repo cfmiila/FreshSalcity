@@ -1,23 +1,132 @@
 import os
+import threading
+import time
 
 import bcrypt
 import psycopg2
 import psycopg2.extras
+from psycopg2 import extensions
 from dotenv import load_dotenv
 
 load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), '.env'))
 
 
+# ---------------------------------------------------------------------------
+# Pool de conexões
+# Abrir uma conexão com o Supabase (TLS + autenticação) custa segundos; reaproveitar
+# conexões abertas deixa cada página bem mais rápida.
+# ---------------------------------------------------------------------------
+POOL_MAX = int(os.getenv('DB_POOL_MAX', '5'))
+VERIFICAR_APOS_SEGUNDOS = 60  # conexões ociosas há mais tempo são testadas antes do uso
+
+_pool = None
+_pool_pid = None
+_pool_lock = threading.Lock()
+_ultimo_uso = {}
+
+
+def _url_banco():
+    url = os.environ.get('DATABASE_URL')
+    if not url:
+        raise RuntimeError('DATABASE_URL não configurada. Copie .env.example para .env e preencha.')
+    return url
+
+
+def _nova_conexao_kwargs():
+    # keepalives: o pooler do Supabase pode derrubar conexões ociosas; isso ajuda a detectar
+    return dict(cursor_factory=psycopg2.extras.DictCursor,
+                keepalives=1, keepalives_idle=30, keepalives_interval=10, keepalives_count=3)
+
+
+class _Pool:
+    """Pool simples: abre conexões sob demanda, guarda as devolvidas para reuso
+    e nunca passa de `maximo` conexões (livres + em uso).
+    (O ThreadedConnectionPool do psycopg2 fecha toda conexão devolvida além de `minconn`,
+    e `minconn` alto abriria todas as conexões de uma vez no startup.)"""
+
+    def __init__(self, maximo):
+        self.maximo = maximo
+        self.livres = []
+        self.em_uso = 0
+        self.lock = threading.Lock()
+
+    def pegar(self):
+        """Devolve uma conexão, ou None se o limite foi atingido."""
+        with self.lock:
+            if self.livres:
+                self.em_uso += 1
+                return self.livres.pop()
+            if self.em_uso >= self.maximo:
+                return None
+            self.em_uso += 1
+        try:
+            return psycopg2.connect(_url_banco(), **_nova_conexao_kwargs())
+        except Exception:
+            with self.lock:
+                self.em_uso -= 1
+            raise
+
+    def devolver(self, conn, descartar=False):
+        with self.lock:
+            self.em_uso -= 1
+            if not descartar and not conn.closed:
+                self.livres.append(conn)
+                return
+        _ultimo_uso.pop(id(conn), None)
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+def _obter_pool():
+    """Um pool por processo (o gunicorn cria processos separados; sockets não podem ser compartilhados)."""
+    global _pool, _pool_pid
+    pid = os.getpid()
+    if _pool is None or _pool_pid != pid:
+        with _pool_lock:
+            if _pool is None or _pool_pid != pid:
+                _pool = _Pool(POOL_MAX)
+                _pool_pid = pid
+                _ultimo_uso.clear()
+    return _pool
+
+
+def _conexao_viva(conn):
+    if conn.closed:
+        return False
+    ultimo = _ultimo_uso.get(id(conn))
+    if ultimo is None or time.monotonic() - ultimo < VERIFICAR_APOS_SEGUNDOS:
+        return True
+    try:
+        with conn.cursor() as cur:
+            cur.execute('SELECT 1')
+        conn.rollback()
+        return True
+    except psycopg2.Error:
+        return False
+
+
 class Conexao:
     """Conexão PostgreSQL com a mesma interface que o app usava no SQLite:
     db.execute(sql, params).fetchone() / .fetchall(), db.commit(), db.rollback(), db.close().
-    As linhas são DictRow: acessíveis por nome (row['id']) e por índice (row[0])."""
+    As linhas são DictRow: acessíveis por nome (row['id']) e por índice (row[0]).
+    close() devolve a conexão ao pool em vez de fechá-la. Também funciona como `with`."""
 
     def __init__(self):
-        url = os.environ.get('DATABASE_URL')
-        if not url:
-            raise RuntimeError('DATABASE_URL não configurada. Copie .env.example para .env e preencha.')
-        self.conn = psycopg2.connect(url, cursor_factory=psycopg2.extras.DictCursor)
+        self._avulsa = False
+        p = _obter_pool()
+        while True:
+            conn = p.pegar()
+            if conn is None:
+                # Pool esgotado: não derruba a requisição, abre uma conexão avulsa
+                self.conn = psycopg2.connect(_url_banco(), **_nova_conexao_kwargs())
+                self._avulsa = True
+                return
+            if _conexao_viva(conn):
+                self.conn = conn
+                return
+            p.devolver(conn, descartar=True)  # morta: descarta e tenta a próxima (ou abre nova)
 
     def execute(self, sql, params=None):
         cur = self.conn.cursor()
@@ -31,7 +140,28 @@ class Conexao:
         self.conn.rollback()
 
     def close(self):
-        self.conn.close()
+        conn, self.conn = self.conn, None
+        if conn is None:
+            return
+        if self._avulsa:
+            conn.close()
+            return
+        p = _obter_pool()
+        try:
+            # Nunca devolve ao pool uma transação aberta (seguraria locks para a próxima requisição)
+            if not conn.closed and conn.get_transaction_status() != extensions.TRANSACTION_STATUS_IDLE:
+                conn.rollback()
+        except psycopg2.Error:
+            p.devolver(conn, descartar=True)
+            return
+        _ultimo_uso[id(conn)] = time.monotonic()
+        p.devolver(conn)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
 
 
 def conectar():
@@ -192,48 +322,40 @@ def init_db():
 
 def atualizar_cliente(id, nome, whatsapp, email, instagram=None):
     """instagram=None mantém o valor atual; '' apaga."""
-    conn = get_db()
-    conn.execute(
-        "UPDATE clientes SET nome = %s, whatsapp = %s, email = %s, instagram = COALESCE(%s, instagram) WHERE id = %s",
-        (nome, whatsapp, email, instagram, id)
-    )
-    conn.commit()
-    conn.close()
+    with get_db() as conn:
+        conn.execute(
+            "UPDATE clientes SET nome = %s, whatsapp = %s, email = %s, instagram = COALESCE(%s, instagram) WHERE id = %s",
+            (nome, whatsapp, email, instagram, id)
+        )
+        conn.commit()
 
 
 def atualizar_venda(venda_id, cliente_id, data_venda, tipo_frete, valor_frete, status_venda, observacoes):
-    conn = get_db()
-    conn.execute(
-        "UPDATE vendas SET cliente_id=%s, data_venda=%s, tipo_frete=%s, valor_frete=%s, status_venda=%s, observacoes=%s WHERE id=%s",
-        (cliente_id, data_venda, tipo_frete, valor_frete, status_venda, observacoes, venda_id)
-    )
-    conn.commit()
-    conn.close()
+    with get_db() as conn:
+        conn.execute(
+            "UPDATE vendas SET cliente_id=%s, data_venda=%s, tipo_frete=%s, valor_frete=%s, status_venda=%s, observacoes=%s WHERE id=%s",
+            (cliente_id, data_venda, tipo_frete, valor_frete, status_venda, observacoes, venda_id)
+        )
+        conn.commit()
 
 
 def buscar_venda_por_id(venda_id):
     """Busca uma venda específica pelo ID."""
-    conn = get_db()
-    venda = conn.execute("SELECT * FROM vendas WHERE id = %s", (venda_id,)).fetchone()
-    conn.close()
-    return venda
+    with get_db() as conn:
+        return conn.execute("SELECT * FROM vendas WHERE id = %s", (venda_id,)).fetchone()
 
 
 def deletar_cliente(id):
-    conn = get_db()
-    conn.execute("UPDATE vendas SET cliente_id = NULL WHERE cliente_id = %s", (id,))
-    conn.execute("DELETE FROM clientes WHERE id = %s", (id,))
-    conn.commit()
-    conn.close()
+    with get_db() as conn:
+        conn.execute("UPDATE vendas SET cliente_id = NULL WHERE cliente_id = %s", (id,))
+        conn.execute("DELETE FROM clientes WHERE id = %s", (id,))
+        conn.commit()
 
 
 def deletar_peca(id):
-    conn = get_db()
-    try:
+    with get_db() as conn:
         conn.execute("DELETE FROM pecas WHERE id = %s", (id,))
         conn.commit()
-    finally:
-        conn.close()
 
 
 if __name__ == '__main__':
