@@ -112,7 +112,6 @@ tr:hover td  { background: #FFF5FB; }
 .search-bar input { flex: 1; }
 
 .import-ajuda { font-size: 12px; line-height: 1.6; color: var(--muted); margin: -6px 0 18px; }
-.import-ajuda strong { color: var(--black); font-weight: 500; }
 
 .bar-row   { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; font-size: 12px; }
 .bar-label { width: 80px; color: var(--muted); text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
