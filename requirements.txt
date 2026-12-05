@@ -2,3 +2,5 @@ flask
 bcrypt
 python-dotenv
 weasyprint
+openpyxl
+xlrd

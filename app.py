@@ -584,6 +584,154 @@ def deletar_peca_route(id):
         flash('Não foi possível excluir esta peça. Verifique se ela está vinculada a uma venda ou movimento.', 'error')
     return redirect(url_for('estoque'))
 
+
+# ======================
+# IMPORTAÇÃO DE PLANILHA (EXCEL)
+# ======================
+# Layout esperado: linha 1 vazia, linha 2 cabeçalho, dados a partir da linha 3.
+#   A: Código | B: Estoque Disponível (descrição) | C: Valor de compra
+#   D: Valor de revenda | E: Margem | F: Índice margem %
+# Margem e índice são derivados de compra/revenda, então não são gravados:
+# o sistema sempre recalcula a partir de preco_custo e preco_venda.
+IMPORT_LINHA_INICIAL = 3
+IMPORT_PADRAO_TEXTO = 'Não informado'
+IMPORT_CATEGORIA_PADRAO = 'Outros'
+
+
+def _celula_vazia(valor):
+    return valor is None or (isinstance(valor, str) and not valor.strip())
+
+
+def _normalizar_codigo(valor):
+    """Excel costuma devolver códigos numéricos como float (12.0) -> 12."""
+    if _celula_vazia(valor):
+        return None
+    if isinstance(valor, float) and valor.is_integer():
+        return int(valor)
+    if isinstance(valor, (int, float)):
+        return valor
+    texto = str(valor).strip()
+    return int(texto) if texto.isdigit() else texto
+
+
+def _valor_planilha(valor):
+    """Números vêm prontos do Excel; textos como 'R$ 1.234,50' passam pelo parser BR."""
+    if isinstance(valor, (int, float)):
+        return float(valor)
+    return valor_decimal(valor)
+
+
+def ler_linhas_planilha(arquivo, extensao):
+    """Retorna lista de (numero_linha, [A..F]) a partir da linha de dados."""
+    if extensao == '.xlsx':
+        from openpyxl import load_workbook
+        wb = load_workbook(arquivo, read_only=True, data_only=True)  # data_only: valor calculado das fórmulas
+        try:
+            ws = wb.worksheets[0]
+            return [
+                (n, list(linha[:6]) + [None] * (6 - len(linha)))
+                for n, linha in enumerate(
+                    ws.iter_rows(min_row=IMPORT_LINHA_INICIAL, max_col=6, values_only=True),
+                    start=IMPORT_LINHA_INICIAL,
+                )
+            ]
+        finally:
+            wb.close()
+
+    import xlrd  # .xls (formato antigo)
+    ws = xlrd.open_workbook(file_contents=arquivo.read()).sheet_by_index(0)
+    linhas = []
+    for idx in range(IMPORT_LINHA_INICIAL - 1, ws.nrows):
+        valores = [ws.cell_value(idx, col) if col < ws.ncols else None for col in range(6)]
+        linhas.append((idx + 1, [None if v == '' else v for v in valores]))
+    return linhas
+
+
+@app.route('/admin/import-excel', methods=['POST'])
+@login_required
+def importar_excel():
+    arquivo = request.files.get('planilha')
+    if not arquivo or not arquivo.filename:
+        flash('Selecione uma planilha (.xlsx ou .xls) para importar.', 'error')
+        return redirect(url_for('estoque'))
+
+    extensao = os.path.splitext(arquivo.filename)[1].lower()
+    if extensao not in {'.xlsx', '.xls'}:
+        flash('Formato inválido. Envie um arquivo .xlsx ou .xls.', 'error')
+        return redirect(url_for('estoque'))
+
+    try:
+        linhas = ler_linhas_planilha(arquivo.stream, extensao)
+    except Exception:
+        app.logger.exception('Falha ao ler planilha importada')
+        flash('Não foi possível ler a planilha. Confira se o arquivo não está corrompido ou protegido por senha.', 'error')
+        return redirect(url_for('estoque'))
+
+    db = get_db()
+    categoria = db.execute('SELECT id FROM categorias WHERE nome = ?', (IMPORT_CATEGORIA_PADRAO,)).fetchone() \
+        or db.execute('SELECT id FROM categorias ORDER BY id LIMIT 1').fetchone()
+    if not categoria:
+        flash('Cadastre ao menos uma categoria antes de importar.', 'error')
+        return redirect(url_for('estoque'))
+
+    inseridas = atualizadas = 0
+    sem_codigo = []
+    hoje = date.today().isoformat()
+
+    try:
+        for numero_linha, (codigo, descricao, compra, revenda, _margem, _indice) in linhas:
+            if all(_celula_vazia(v) for v in (codigo, descricao, compra, revenda)):
+                continue  # linha totalmente vazia
+
+            codigo = _normalizar_codigo(codigo)
+            if codigo is None:
+                # Sem código não há como fazer upsert com segurança (ex.: linha de total no rodapé)
+                sem_codigo.append(numero_linha)
+                continue
+
+            descricao = None if _celula_vazia(descricao) else str(descricao).strip()
+            preco_custo = _valor_planilha(compra)
+            preco_venda = _valor_planilha(revenda)
+
+            existente = db.execute('SELECT id FROM pecas WHERE numero_peca = ?', (codigo,)).fetchone()
+            if existente:
+                # Status não é alterado: uma peça já vendida/reservada não deve voltar ao estoque por reimportação.
+                db.execute(
+                    'UPDATE pecas SET descricao = COALESCE(?, descricao), preco_custo = ?, preco_venda = ? WHERE id = ?',
+                    (descricao, preco_custo, preco_venda, existente['id']),
+                )
+                atualizadas += 1
+            else:
+                db.execute(
+                    '''
+                    INSERT INTO pecas (
+                        numero_peca, categoria_id, descricao, marca, cor, tamanho,
+                        estado_conservacao, preco_custo, preco_venda, status,
+                        observacoes, data_entrada
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'disponivel', ?, ?)
+                    ''',
+                    (
+                        codigo, categoria['id'], descricao, IMPORT_PADRAO_TEXTO, IMPORT_PADRAO_TEXTO,
+                        IMPORT_PADRAO_TEXTO, IMPORT_PADRAO_TEXTO, preco_custo, preco_venda,
+                        'Importado da planilha', hoje,
+                    ),
+                )
+                inseridas += 1
+        db.commit()
+    except sqlite3.Error:
+        db.rollback()
+        app.logger.exception('Falha ao gravar importação')
+        flash('Erro ao gravar os dados da planilha. Nenhuma alteração foi salva.', 'error')
+        return redirect(url_for('estoque'))
+
+    mensagem = f'Importação concluída: {inseridas} peça(s) nova(s), {atualizadas} atualizada(s).'
+    if sem_codigo:
+        amostra = ', '.join(map(str, sem_codigo[:10])) + ('…' if len(sem_codigo) > 10 else '')
+        mensagem += f' {len(sem_codigo)} linha(s) sem código ignorada(s) (linhas {amostra}).'
+    flash(mensagem, 'success')
+    return redirect(url_for('estoque'))
+
+
 @app.route('/relatorios')
 @login_required
 def relatorios():

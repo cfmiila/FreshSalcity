@@ -11,6 +11,12 @@
 </div>
 {% endif %}
 
+<form method="post" action="{{ url_for('importar_excel') }}" enctype="multipart/form-data" class="search-bar"
+      onsubmit="this.querySelector('button').disabled = true; this.querySelector('button').textContent = 'Importando...';">
+  <input type="file" name="planilha" accept=".xlsx,.xls" required>
+  <button type="submit" class="btn btn-outline">Importar planilha Excel</button>
+</form>
+
 <form method="get" class="search-bar">
   <input type="text" name="q" value="{{ busca }}" placeholder="Buscar por descrição, marca, número ou categoria">
   <select name="status">
