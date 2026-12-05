@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-header">
+  <h2 class="page-title">Alterar senha</h2>
+</div>
+
+<div class="card" style="max-width: 420px;">
+  <form method="post">
+    <div class="form-group">
+      <label for="senha_atual">Senha atual</label>
+      <input type="password" id="senha_atual" name="senha_atual" required autocomplete="current-password">
+    </div>
+    <div class="form-group" style="margin-top: 14px;">
+      <label for="nova_senha">Nova senha</label>
+      <input type="password" id="nova_senha" name="nova_senha" required minlength="{{ tamanho_minimo }}" autocomplete="new-password">
+    </div>
+    <div class="form-group" style="margin-top: 14px;">
+      <label for="confirmar_senha">Confirmar nova senha</label>
+      <input type="password" id="confirmar_senha" name="confirmar_senha" required minlength="{{ tamanho_minimo }}" autocomplete="new-password">
+    </div>
+
+    <div class="page-header" style="margin-top: 24px;">
+      <div></div>
+      <button type="submit" class="btn btn-primary">Salvar nova senha</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

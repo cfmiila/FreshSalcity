@@ -147,6 +147,39 @@ def logout():
     return redirect(url_for('login'))
 
 
+SENHA_TAMANHO_MINIMO = 6
+
+
+@app.route('/alterar-senha', methods=['GET', 'POST'])
+@login_required
+def alterar_senha():
+    if request.method == 'POST':
+        senha_atual = request.form.get('senha_atual', '')
+        nova_senha = request.form.get('nova_senha', '')
+        confirmar_senha = request.form.get('confirmar_senha', '')
+
+        db = get_db()
+        usuario = db.execute('SELECT id, senha FROM usuarios WHERE id = %s', (session['usuario_id'],)).fetchone()
+        if not usuario:
+            session.clear()
+            return redirect(url_for('login'))
+
+        if not bcrypt.checkpw(senha_atual.encode('utf-8'), usuario['senha'].encode('utf-8')):
+            flash('Senha atual incorreta.', 'error')
+        elif nova_senha != confirmar_senha:
+            flash('A nova senha e a confirmação não conferem.', 'error')
+        elif len(nova_senha) < SENHA_TAMANHO_MINIMO:
+            flash(f'A nova senha deve ter pelo menos {SENHA_TAMANHO_MINIMO} caracteres.', 'error')
+        else:
+            novo_hash = bcrypt.hashpw(nova_senha.encode('utf-8'), bcrypt.gensalt()).decode()
+            db.execute('UPDATE usuarios SET senha = %s WHERE id = %s', (novo_hash, usuario['id']))
+            db.commit()
+            flash('Senha alterada com sucesso!', 'success')
+            return redirect(url_for('alterar_senha'))
+
+    return render_template('alterar_senha.html', tamanho_minimo=SENHA_TAMANHO_MINIMO)
+
+
 @app.route('/')
 @login_required
 def dashboard():

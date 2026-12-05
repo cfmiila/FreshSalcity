@@ -33,7 +33,9 @@
         <a href="/estoque" class="nav-link {{ 'active' if request.endpoint=='estoque' or request.endpoint=='peca_nova' or request.endpoint=='peca_editar' }}">Estoque</a>
         <a href="/clientes" class="nav-link {{ 'active' if request.endpoint=='clientes' or request.endpoint=='cliente_novo' }}">Clientes</a>
         <a href="/vendas" class="nav-link {{ 'active' if request.endpoint=='vendas' or request.endpoint=='venda_nova' or request.endpoint=='troca' or request.endpoint=='trocas_redirect' }}">Vendas</a>
-        <a href="/relatorios" class="nav-link {{ 'active' if request.endpoint=='relatorios' }}">Relatórios</a>        <a href="{{ url_for('logout') }}" class="nav-link">Sair</a>
+        <a href="/relatorios" class="nav-link {{ 'active' if request.endpoint=='relatorios' }}">Relatórios</a>
+        <a href="{{ url_for('alterar_senha') }}" class="nav-link {{ 'active' if request.endpoint=='alterar_senha' }}">Alterar senha</a>
+        <a href="{{ url_for('logout') }}" class="nav-link">Sair</a>
       </nav>
     </aside>
     <main class="main">
