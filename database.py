@@ -201,43 +201,6 @@ def atualizar_cliente(id, nome, whatsapp, email, instagram=None):
     conn.close()
 
 
-def migrar_db():
-    """Remove categorias duplicadas e reatribui as peças para as categorias acentuadas."""
-    conn = get_db()
-
-    correcoes = [
-        ('Calcas', 'Calças'),
-        ('Acessorios', 'Acessórios')
-    ]
-
-    for antiga, nova in correcoes:
-
-        res_antiga = conn.execute("SELECT id FROM categorias WHERE nome = %s", (antiga,)).fetchone()
-        res_nova = conn.execute("SELECT id FROM categorias WHERE nome = %s", (nova,)).fetchone()
-
-        if res_antiga and res_nova:
-            id_antigo = res_antiga['id']
-            id_novo = res_nova['id']
-            conn.execute("UPDATE pecas SET categoria_id = %s WHERE categoria_id = %s", (id_novo, id_antigo))
-
-            conn.execute("DELETE FROM categorias WHERE id = %s", (id_antigo,))
-
-        elif res_antiga and not res_nova:
-
-            conn.execute("UPDATE categorias SET nome = %s WHERE id = %s", (nova, res_antiga['id']))
-
-    # Remove as categorias extras, mantendo apenas as desejadas
-    categorias_desejadas = ['Calças', 'Saias', 'Acessórios', 'Blusas', 'Casacos']
-    for row in conn.execute("SELECT id, nome FROM categorias").fetchall():
-        if row['nome'] not in categorias_desejadas:
-            # Reatribua peças com categoria que será removida para NULL ou uma categoria padrão, se desejado
-            conn.execute("UPDATE pecas SET categoria_id = NULL WHERE categoria_id = %s", (row['id'],))
-            conn.execute("DELETE FROM categorias WHERE id = %s", (row['id'],))
-    conn.commit()
-    conn.close()
-    print("Limpeza de duplicadas realizada com sucesso!")
-
-
 def atualizar_venda(venda_id, cliente_id, data_venda, tipo_frete, valor_frete, status_venda, observacoes):
     conn = get_db()
     conn.execute(
@@ -275,4 +238,3 @@ def deletar_peca(id):
 
 if __name__ == '__main__':
     init_db()
-    migrar_db()
