@@ -33,6 +33,9 @@ body {
 .nav-link        { display: block; padding: 14px 24px; color: #ffffff; font-size: 14px; text-decoration: none; border-left: 3px solid transparent; transition: all .15s; }
 .nav-link:hover  { color: #fff; background: rgba(255, 45, 155, 0.15); }
 .nav-link.active { color: #fff; border-left-color: #FF2D9B; background: #FF2D9B; }
+/* Links da topbar (fundo branco): .nav-link é branco por padrão, o que deixava "Sair" invisível */
+.topbar-publica .nav-link { color: var(--black); }
+.topbar-publica .nav-link:hover { background: rgba(255, 45, 155, 0.08); }
 
 .top-xadrez-header {
   width: 100%;
@@ -133,8 +136,86 @@ tr:hover td  { background: #FFF5FB; }
   background: var(--white);
   border-radius: 14px;
   padding: 40px 36px;
-  width: 360px;
+  width: 100%;
+  max-width: 360px;
 }
 .login-logo      { font-size: 26px; font-weight: 500; color: var(--pink); margin-bottom: 4px; }
 .login-sub       { font-size: 13px; color: var(--muted); margin-bottom: 28px; }
 .login-box .form-group { margin-bottom: 14px; }
+
+img { max-width: 100%; }
+
+/* =========================================================
+   MOBILE / TABLET (até 768px)
+   Sidebar vira menu horizontal no topo, conteúdo ocupa a largura toda.
+   Alguns templates usam style="" inline, por isso o !important pontual.
+   ========================================================= */
+@media (max-width: 768px) {
+  .app { flex-direction: column; min-height: 0; }
+
+  /* Sidebar -> barra de navegação horizontal rolável */
+  .sidebar {
+    width: 100%;
+    min-width: 0;
+    position: sticky;
+    top: 0;
+    z-index: 20;
+  }
+  .sidebar .logo { display: none !important; }
+  .sidebar nav {
+    display: flex;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .sidebar nav::-webkit-scrollbar { display: none; }
+  .sidebar .nav-link {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    padding: 13px 14px;
+    border-left: none;
+    border-bottom: 3px solid transparent;
+  }
+  .sidebar .nav-link.active { border-bottom-color: #fff; }
+
+  .main { overflow: visible; }
+  .main-content { padding: 0 14px 90px; }  /* 90px: espaço para o rodapé de ondas fixo */
+  .top-xadrez-header { height: 22px; margin-bottom: 14px; }
+
+  /* Topbar (painel e área pública) */
+  .topbar-publica { flex-wrap: wrap; gap: 8px; padding: 8px 12px !important; }
+  .topbar-publica > div { gap: 8px !important; flex-wrap: wrap; }
+  .topbar-publica .nav-link { padding: 7px 12px !important; font-size: 13px; }
+
+  /* Cabeçalhos e busca quebram linha em vez de espremer */
+  .page-header { flex-wrap: wrap; gap: 10px; }
+  .page-header .search-bar { margin-left: 0 !important; max-width: none !important; flex: 1 1 100% !important; }
+  .search-bar { flex-wrap: wrap; }
+  .search-bar input { flex: 1 1 100%; }
+  .search-bar select,
+  .search-bar button { flex: 1 1 auto; }
+
+  /* Grades: métricas e vitrine em 2 colunas; formulários em 1 */
+  .cards-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px !important; }
+  .cards-row > * { min-width: 0 !important; max-width: none !important; }
+  .form-grid { grid-template-columns: minmax(0, 1fr); }
+  .form-group input, .form-group select, .form-group textarea { width: 100%; min-width: 0; }
+  .card { padding: 16px; }
+  .metric-val { font-size: 18px; }
+
+  /* Tabelas rolam na horizontal dentro do card em vez de estourar a tela */
+  .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .table-wrap table { min-width: 640px; }
+
+  /* 16px evita o zoom automático do iPhone ao focar em campos */
+  .form-group input, .form-group select, .form-group textarea,
+  .search-bar input, .search-bar select { font-size: 16px; }
+
+  .login-wrap { min-height: 0; padding: 32px 16px 100px; align-items: flex-start; }
+  .login-box { padding: 28px 20px; }
+}
+
+/* Celulares estreitos: uma coluna só */
+@media (max-width: 480px) {
+  .cards-row { grid-template-columns: 1fr; }
+}
