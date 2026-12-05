@@ -25,7 +25,7 @@
         <select id="peca_nova_id" name="peca_nova_id">
           <option value="">Nenhuma peça</option>
           {% for peca in pecas_disponiveis %}
-          <option value="{{ peca.id }}">{{ peca.numero_peca }} — {{ peca.descricao or peca.marca }}</option>
+          <option value="{{ peca.id }}">{{ peca.numero_peca }} — {{ peca.descricao or peca.marca or '-' }}</option>
           {% endfor %}
         </select>
       </div>

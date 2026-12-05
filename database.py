@@ -191,14 +191,14 @@ def init_db():
 
         CREATE TABLE IF NOT EXISTS pecas (
             id                 SERIAL PRIMARY KEY,
-            numero_peca        TEXT UNIQUE NOT NULL,
-            categoria_id       INTEGER NOT NULL,
+            numero_peca        TEXT NOT NULL,  -- único sem diferenciar maiúsculas (índice em migrar_pecas)
+            categoria_id       INTEGER,
             descricao          TEXT,
             marca              TEXT NOT NULL,
             cor                TEXT NOT NULL,
             tamanho            TEXT NOT NULL,
             estado_conservacao TEXT NOT NULL,
-            preco_custo        DOUBLE PRECISION NOT NULL,
+            preco_custo        DOUBLE PRECISION,
             preco_venda        DOUBLE PRECISION NOT NULL,
             status             TEXT NOT NULL DEFAULT 'disponivel',
             foto               TEXT,
@@ -265,9 +265,8 @@ def init_db():
     # Bancos criados antes da coluna instagram existir: adiciona sem perder dados
     conn.execute("ALTER TABLE clientes ADD COLUMN IF NOT EXISTS instagram TEXT")
 
-    # numero_peca era INTEGER; a planilha usa códigos alfanuméricos (A001, B023).
-    # Converte uma única vez, mantendo os códigos numéricos existentes (12 -> '12').
-    migrar_numero_peca_para_texto(conn)
+    # Ajustes da tabela pecas para bancos antigos (códigos alfanuméricos, campos opcionais)
+    migrar_pecas(conn)
 
     email = os.getenv('ADMIN_EMAIL', 'admin@freshsalcity.com')
     senha = os.getenv('ADMIN_SENHA', 'fresh2026').encode()
@@ -324,16 +323,49 @@ def init_db():
     print("Banco criado com sucesso!")
 
 
-def migrar_numero_peca_para_texto(conn):
-    """Idempotente: só altera a coluna se ela ainda não for TEXT. Não faz commit."""
-    tipo = conn.execute(
-        "SELECT data_type FROM information_schema.columns "
-        "WHERE table_schema = current_schema() AND table_name = 'pecas' AND column_name = 'numero_peca'"
-    ).fetchone()
-    if tipo and tipo[0] != 'text':
+def migrar_pecas(conn):
+    """Idempotente; não faz commit. Devolve a lista do que foi alterado.
+    - numero_peca INTEGER -> TEXT (planilha usa A001, B023), preservando '12'
+    - código único SEM diferenciar maiúsculas: 'a001' e 'A001' são a mesma peça
+    - categoria_id e preco_custo opcionais (a importação não traz esses dados)"""
+    feito = []
+    colunas = {
+        r[0]: (r[1], r[2]) for r in conn.execute(
+            "SELECT column_name, data_type, is_nullable FROM information_schema.columns "
+            "WHERE table_schema = current_schema() AND table_name = 'pecas'"
+        ).fetchall()
+    }
+    if colunas.get('numero_peca', ('text',))[0] != 'text':
         conn.execute("ALTER TABLE pecas ALTER COLUMN numero_peca TYPE TEXT USING numero_peca::text")
-        return True
-    return False
+        feito.append('numero_peca -> TEXT')
+
+    for coluna in ('categoria_id', 'preco_custo'):
+        if colunas.get(coluna, (None, 'YES'))[1] == 'NO':
+            conn.execute(f"ALTER TABLE pecas ALTER COLUMN {coluna} DROP NOT NULL")
+            feito.append(f'{coluna} opcional')
+
+    existe_indice = conn.execute(
+        "SELECT 1 FROM pg_indexes WHERE schemaname = current_schema() AND indexname = 'pecas_numero_peca_lower_key'"
+    ).fetchone()
+    if not existe_indice:
+        duplicados = conn.execute(
+            "SELECT lower(numero_peca), array_agg(numero_peca) FROM pecas "
+            "GROUP BY lower(numero_peca) HAVING count(*) > 1"
+        ).fetchall()
+        if duplicados:
+            raise RuntimeError(
+                'Não foi possível tornar os códigos insensíveis a maiúsculas: há códigos repetidos '
+                'que só diferem em maiúsculas/minúsculas: ' + '; '.join(', '.join(d[1]) for d in duplicados)
+            )
+        conn.execute("CREATE UNIQUE INDEX pecas_numero_peca_lower_key ON pecas (lower(numero_peca))")
+        feito.append('índice único lower(numero_peca)')
+    if conn.execute(
+        "SELECT 1 FROM pg_constraint WHERE conrelid = 'pecas'::regclass AND conname = 'pecas_numero_peca_key'"
+    ).fetchone():
+        # restrição antiga (diferenciava maiúsculas); o índice acima a substitui
+        conn.execute("ALTER TABLE pecas DROP CONSTRAINT pecas_numero_peca_key")
+        feito.append('restrição antiga removida')
+    return feito
 
 
 def atualizar_cliente(id, nome, whatsapp, email, instagram=None):

@@ -56,11 +56,11 @@
           {% endif %}
         </td>
         <td>{{ peca.numero_peca }}</td>
-        <td>{{ peca.categoria }}</td>
+        <td>{{ peca.categoria or '-' }}</td>
         <td>{{ peca.descricao or '-' }}</td>
-        <td>{{ peca.marca }}</td>
-        <td>{{ peca.cor }}</td>
-        <td>{{ peca.tamanho }}</td>
+        <td>{{ peca.marca or '-' }}</td>
+        <td>{{ peca.cor or '-' }}</td>
+        <td>{{ peca.tamanho or '-' }}</td>
         <td>R$ {{ '%.2f'|format(peca.preco_venda) }}</td>
         <td><span class="badge {{ status_badge(peca.status) }}">{{ peca.status }}</span></td>
         <td>{{ peca.data_entrada }}</td>

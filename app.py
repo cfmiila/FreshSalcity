@@ -261,7 +261,7 @@ def dashboard():
         """
         SELECT p.*, c.nome AS categoria
         FROM pecas p
-        JOIN categorias c ON c.id = p.categoria_id
+        LEFT JOIN categorias c ON c.id = p.categoria_id
         WHERE p.status = 'disponivel' AND CURRENT_DATE - p.data_entrada > 60
         ORDER BY p.data_entrada ASC
         """
@@ -291,7 +291,7 @@ def estoque():
     query = '''
         SELECT p.*, c.nome AS categoria
         FROM pecas p
-        JOIN categorias c ON c.id = p.categoria_id
+        LEFT JOIN categorias c ON c.id = p.categoria_id
         WHERE 1 = 1
     '''
     params = []
@@ -320,13 +320,13 @@ def peca_nova():
 
     if request.method == 'POST':
         numero = request.form.get('numero_peca', '').strip() or numero_peca_automatico(db)
-        categoria_id = request.form.get('categoria_id')
+        categoria_id = int(request.form['categoria_id']) if request.form.get('categoria_id') else None
         descricao = request.form.get('descricao', '').strip() or None
         marca = request.form.get('marca', '').strip()
         cor = request.form.get('cor', '').strip()
         tamanho = request.form.get('tamanho', '').strip()
         estado_conservacao = request.form.get('estado_conservacao', '').strip()
-        preco_custo = valor_decimal(request.form.get('preco_custo'))
+        preco_custo = valor_decimal(request.form.get('preco_custo'), None)  # vazio = não informado
         preco_venda = valor_decimal(request.form.get('preco_venda'))
         status = request.form.get('status', 'disponivel')
         observacoes = request.form.get('observacoes', '').strip()
@@ -343,7 +343,7 @@ def peca_nova():
                 ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 ''',
                 (
-                    numero, int(categoria_id), descricao, marca, cor, tamanho,
+                    numero, categoria_id, descricao, marca, cor, tamanho,
                     estado_conservacao, preco_custo, preco_venda, status, foto,
                     observacoes, data_entrada,
                 ),
@@ -351,7 +351,7 @@ def peca_nova():
             db.commit()
         except (ValueError, TypeError, psycopg2.IntegrityError):
             db.rollback()
-            flash('Confira os dados da peça. O número deve ser único.', 'error')
+            flash('Confira os dados da peça. Já existe uma peça com esse código (A001 e a001 contam como o mesmo).', 'error')
             return render_template('peca_form.html', peca=None, categorias=categorias), 400
         return redirect(url_for('estoque'))
 
@@ -370,13 +370,13 @@ def peca_editar(peca_id):
 
     if request.method == 'POST':
         numero = request.form.get('numero_peca', '').strip() or peca['numero_peca']
-        categoria_id = request.form.get('categoria_id')
+        categoria_id = int(request.form['categoria_id']) if request.form.get('categoria_id') else None
         descricao = request.form.get('descricao', '').strip() or None
         marca = request.form.get('marca', '').strip()
         cor = request.form.get('cor', '').strip()
         tamanho = request.form.get('tamanho', '').strip()
         estado_conservacao = request.form.get('estado_conservacao', '').strip()
-        preco_custo = valor_decimal(request.form.get('preco_custo'))
+        preco_custo = valor_decimal(request.form.get('preco_custo'), None)  # vazio = não informado
         preco_venda = valor_decimal(request.form.get('preco_venda'))
         status = request.form.get('status', peca['status'])
         observacoes = request.form.get('observacoes', '').strip()
@@ -393,7 +393,7 @@ def peca_editar(peca_id):
                 WHERE id = %s
                 ''',
                 (
-                    numero, int(categoria_id), descricao, marca, cor, tamanho,
+                    numero, categoria_id, descricao, marca, cor, tamanho,
                     estado_conservacao, preco_custo, preco_venda, status, foto,
                     observacoes, peca_id,
                 ),
@@ -401,7 +401,7 @@ def peca_editar(peca_id):
             db.commit()
         except (ValueError, TypeError, psycopg2.IntegrityError):
             db.rollback()
-            flash('Confira os dados da peça. O número deve ser único.', 'error')
+            flash('Confira os dados da peça. Já existe uma peça com esse código (A001 e a001 contam como o mesmo).', 'error')
             return render_template('peca_form.html', peca=peca, categorias=categorias), 400
         return redirect(url_for('estoque'))
 
@@ -660,18 +660,37 @@ def deletar_peca_route(id):
 # ======================
 # IMPORTAÇÃO DE PLANILHA (EXCEL)
 # ======================
-# Layout esperado: linha 1 vazia, linha 2 cabeçalho, dados a partir da linha 3.
-#   A: Código | B: Estoque Disponível (descrição) | C: Valor de compra
-#   D: Valor de revenda | E: Margem | F: Índice margem %
-# Margem e índice são derivados de compra/revenda, então não são gravados:
-# o sistema sempre recalcula a partir de preco_custo e preco_venda.
-IMPORT_LINHA_INICIAL = 3
-IMPORT_PADRAO_TEXTO = 'Não informado'
-IMPORT_CATEGORIA_PADRAO = 'Outros'
+# As colunas são encontradas pelo NOME no cabeçalho (em qualquer posição/linha):
+#   "Código"                                  -> numero_peca
+#   "Estoque Disponível (Descrição da peça)"  -> descricao
+#   "Valor de revenda"                        -> preco_venda
+# As demais colunas (Valor de compra, Margem de contribuição, Índice margem %) são ignoradas.
+# Categoria, marca, cor, tamanho e estado ficam vazios; status = 'disponivel'.
+IMPORT_MAX_LINHAS_CABECALHO = 15  # procura o cabeçalho nas primeiras linhas
 
 
 def _celula_vazia(valor):
     return valor is None or (isinstance(valor, str) and not valor.strip())
+
+
+def _normalizar_cabecalho(valor):
+    """'Estoque  Disponível (Descrição da peça)' -> 'estoque disponivel (descricao da peca)'"""
+    import unicodedata
+    texto = unicodedata.normalize('NFKD', str(valor or '')).encode('ascii', 'ignore').decode()
+    return ' '.join(texto.lower().split())
+
+
+# campo -> função que reconhece o cabeçalho normalizado
+COLUNAS_IMPORTACAO = {
+    'codigo': lambda h: h in ('codigo', 'cod', 'cod.', 'codigo da peca', 'numero', 'numero da peca'),
+    'descricao': lambda h: h.startswith('estoque disponivel') or 'descricao' in h,
+    'preco': lambda h: 'revenda' in h,
+}
+NOMES_COLUNAS = {
+    'codigo': 'Código',
+    'descricao': 'Estoque Disponível (Descrição da peça)',
+    'preco': 'Valor de revenda',
+}
 
 
 CODIGO_INVALIDO = object()
@@ -699,29 +718,40 @@ def _valor_planilha(valor):
 
 
 def ler_linhas_planilha(arquivo, extensao):
-    """Retorna lista de (numero_linha, [A..F]) a partir da linha de dados."""
+    """Retorna todas as linhas da 1ª aba como lista de (numero_linha, [valores])."""
     if extensao == '.xlsx':
         from openpyxl import load_workbook
         wb = load_workbook(arquivo, read_only=True, data_only=True)  # data_only: valor calculado das fórmulas
         try:
-            ws = wb.worksheets[0]
-            return [
-                (n, list(linha[:6]) + [None] * (6 - len(linha)))
-                for n, linha in enumerate(
-                    ws.iter_rows(min_row=IMPORT_LINHA_INICIAL, max_col=6, values_only=True),
-                    start=IMPORT_LINHA_INICIAL,
-                )
-            ]
+            return [(n, list(linha)) for n, linha in enumerate(wb.worksheets[0].iter_rows(values_only=True), start=1)]
         finally:
             wb.close()
 
     import xlrd  # .xls (formato antigo)
     ws = xlrd.open_workbook(file_contents=arquivo.read()).sheet_by_index(0)
-    linhas = []
-    for idx in range(IMPORT_LINHA_INICIAL - 1, ws.nrows):
-        valores = [ws.cell_value(idx, col) if col < ws.ncols else None for col in range(6)]
-        linhas.append((idx + 1, [None if v == '' else v for v in valores]))
-    return linhas
+    return [(idx + 1, [None if v == '' else v for v in ws.row_values(idx)]) for idx in range(ws.nrows)]
+
+
+def mapear_colunas(linhas):
+    """Encontra a linha de cabeçalho e o índice de cada coluna usada.
+    Retorna (numero_linha_cabecalho, {campo: indice}); levanta ValueError com mensagem amigável."""
+    melhor = (None, {})
+    for numero_linha, valores in linhas[:IMPORT_MAX_LINHAS_CABECALHO]:
+        encontrados = {}
+        for indice, valor in enumerate(valores):
+            cabecalho = _normalizar_cabecalho(valor)
+            if not cabecalho:
+                continue
+            for campo, reconhece in COLUNAS_IMPORTACAO.items():
+                if campo not in encontrados and reconhece(cabecalho):
+                    encontrados[campo] = indice
+                    break
+        if len(encontrados) > len(melhor[1]):
+            melhor = (numero_linha, encontrados)
+        if len(encontrados) == len(COLUNAS_IMPORTACAO):
+            return numero_linha, encontrados
+    faltando = [NOMES_COLUNAS[c] for c in COLUNAS_IMPORTACAO if c not in melhor[1]]
+    raise ValueError('Coluna(s) não encontrada(s) no cabeçalho da planilha: ' + ', '.join(f'"{f}"' for f in faltando) + '.')
 
 
 @app.route('/admin/import-excel', methods=['POST'])
@@ -744,21 +774,28 @@ def importar_excel():
         flash('Não foi possível ler a planilha. Confira se o arquivo não está corrompido ou protegido por senha.', 'error')
         return redirect(url_for('estoque'))
 
-    db = get_db()
-    categoria = db.execute('SELECT id FROM categorias WHERE nome = %s', (IMPORT_CATEGORIA_PADRAO,)).fetchone() \
-        or db.execute('SELECT id FROM categorias ORDER BY id LIMIT 1').fetchone()
-    if not categoria:
-        flash('Cadastre ao menos uma categoria antes de importar.', 'error')
+    try:
+        linha_cabecalho, colunas = mapear_colunas(linhas)
+    except ValueError as e:
+        flash(str(e), 'error')
         return redirect(url_for('estoque'))
 
+    def celula(valores, campo):
+        indice = colunas[campo]
+        return valores[indice] if indice < len(valores) else None
+
+    db = get_db()
     inseridas = atualizadas = 0
     sem_codigo = []
     codigo_invalido = []
     hoje = date.today().isoformat()
 
     try:
-        for numero_linha, (codigo, descricao, compra, revenda, _margem, _indice) in linhas:
-            if all(_celula_vazia(v) for v in (codigo, descricao, compra, revenda)):
+        for numero_linha, valores in linhas:
+            if numero_linha <= linha_cabecalho:
+                continue
+            codigo, descricao, revenda = (celula(valores, c) for c in ('codigo', 'descricao', 'preco'))
+            if all(_celula_vazia(v) for v in (codigo, descricao, revenda)):
                 continue  # linha totalmente vazia
 
             codigo = _normalizar_codigo(codigo)
@@ -771,15 +808,16 @@ def importar_excel():
                 continue
 
             descricao = None if _celula_vazia(descricao) else str(descricao).strip()
-            preco_custo = _valor_planilha(compra)
             preco_venda = _valor_planilha(revenda)
 
-            existente = db.execute('SELECT id FROM pecas WHERE numero_peca = %s', (codigo,)).fetchone()
+            # Códigos não diferenciam maiúsculas/minúsculas: 'a001' atualiza a peça 'A001'
+            existente = db.execute('SELECT id FROM pecas WHERE lower(numero_peca) = lower(%s)', (codigo,)).fetchone()
             if existente:
-                # Status não é alterado: uma peça já vendida/reservada não deve voltar ao estoque por reimportação.
+                # Só descrição e preço; status, categoria etc. não são tocados
+                # (uma peça vendida/reservada não volta ao estoque por reimportação).
                 db.execute(
-                    'UPDATE pecas SET descricao = COALESCE(%s, descricao), preco_custo = %s, preco_venda = %s WHERE id = %s',
-                    (descricao, preco_custo, preco_venda, existente['id']),
+                    'UPDATE pecas SET descricao = COALESCE(%s, descricao), preco_venda = %s WHERE id = %s',
+                    (descricao, preco_venda, existente['id']),
                 )
                 atualizadas += 1
             else:
@@ -789,13 +827,9 @@ def importar_excel():
                         numero_peca, categoria_id, descricao, marca, cor, tamanho,
                         estado_conservacao, preco_custo, preco_venda, status,
                         observacoes, data_entrada
-                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'disponivel', %s, %s)
+                    ) VALUES (%s, NULL, %s, '', '', '', '', NULL, %s, 'disponivel', %s, %s)
                     ''',
-                    (
-                        codigo, categoria['id'], descricao, IMPORT_PADRAO_TEXTO, IMPORT_PADRAO_TEXTO,
-                        IMPORT_PADRAO_TEXTO, IMPORT_PADRAO_TEXTO, preco_custo, preco_venda,
-                        'Importado da planilha', hoje,
-                    ),
+                    (codigo, descricao, preco_venda, 'Importado da planilha', hoje),
                 )
                 inseridas += 1
         db.commit()

@@ -74,7 +74,7 @@
               <tr>
                 <td><input type="checkbox" name="peca_ids" value="{{ peca.id }}"></td>
                 <td>{{ peca.numero_peca }}</td>
-                <td>{{ peca.descricao or peca.marca }}</td>
+                <td>{{ peca.descricao or peca.marca or '-' }}</td>
                 <td>R$ {{ '%.2f'|format(peca.preco_venda) }}<input type="hidden" name="preco_{{ peca.id }}" value="{{ peca.preco_venda }}"></td>
               </tr>
               {% else %}

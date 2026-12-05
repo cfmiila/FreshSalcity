@@ -59,7 +59,7 @@
         {% for peca in pecas_paradas %}
         <tr>
           <td>{{ peca.numero_peca }}</td>
-          <td>{{ peca.categoria }}</td>
+          <td>{{ peca.categoria or '-' }}</td>
           <td>{{ peca.descricao or '-' }}</td>
           <td>{{ peca.data_entrada }}</td>
           <td><span class="badge b-desconto">{{ peca.status }}</span></td>
