@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_campo_senha.html" import campo_senha %}
 {% block content %}
 <div class="page-header">
   <h2 class="page-title">Alterar senha</h2>
@@ -8,15 +9,15 @@
   <form method="post">
     <div class="form-group">
       <label for="senha_atual">Senha atual</label>
-      <input type="password" id="senha_atual" name="senha_atual" required autocomplete="current-password">
+      {{ campo_senha('senha_atual', autocomplete='current-password') }}
     </div>
     <div class="form-group" style="margin-top: 14px;">
       <label for="nova_senha">Nova senha</label>
-      <input type="password" id="nova_senha" name="nova_senha" required minlength="{{ tamanho_minimo }}" autocomplete="new-password">
+      {{ campo_senha('nova_senha', autocomplete='new-password', minlength=tamanho_minimo) }}
     </div>
     <div class="form-group" style="margin-top: 14px;">
       <label for="confirmar_senha">Confirmar nova senha</label>
-      <input type="password" id="confirmar_senha" name="confirmar_senha" required minlength="{{ tamanho_minimo }}" autocomplete="new-password">
+      {{ campo_senha('confirmar_senha', autocomplete='new-password', minlength=tamanho_minimo) }}
     </div>
 
     <div class="page-header" style="margin-top: 24px;">
@@ -25,4 +26,5 @@
     </div>
   </form>
 </div>
+<script src="{{ url_for('static', filename='senha_toggle.js') }}"></script>
 {% endblock %}
