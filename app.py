@@ -347,12 +347,13 @@ def cliente_novo():
         nome = request.form.get('nome', '').strip()
         whatsapp = request.form.get('whatsapp', '').strip()
         email = request.form.get('email', '').strip()
+        instagram = request.form.get('instagram', '').strip()
         data_cadastro = request.form.get('data_cadastro') or date.today().isoformat()
 
         db = get_db()
         db.execute(
-            'INSERT INTO clientes (nome, whatsapp, email, data_cadastro) VALUES (?, ?, ?, ?)',
-            (nome, whatsapp, email, data_cadastro),
+            'INSERT INTO clientes (nome, whatsapp, email, instagram, data_cadastro) VALUES (?, ?, ?, ?, ?)',
+            (nome, whatsapp, email, instagram, data_cadastro),
         )
         db.commit()
         return redirect(url_for('clientes'))
@@ -383,9 +384,10 @@ def cliente_editar(id):
         nome = request.form.get('nome', '').strip()
         whatsapp = request.form.get('whatsapp', '').strip()
         email = request.form.get('email', '').strip()
+        instagram = request.form.get('instagram', '').strip()
         from database import atualizar_cliente
         try:
-            atualizar_cliente(id, nome, whatsapp, email)
+            atualizar_cliente(id, nome, whatsapp, email, instagram)
             db.commit()
             flash('Cliente atualizado com sucesso.', 'success')
             return redirect(url_for('clientes'))

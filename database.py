@@ -104,6 +104,11 @@ def init_db():
 
     ''')
 
+    # Bancos criados antes da coluna instagram existir: adiciona sem perder dados
+    colunas_clientes = {row['name'] for row in c.execute("PRAGMA table_info(clientes)")}
+    if 'instagram' not in colunas_clientes:
+        c.execute("ALTER TABLE clientes ADD COLUMN instagram TEXT")
+
     email = os.getenv('ADMIN_EMAIL', 'admin@freshsalcity.com')
     senha = os.getenv('ADMIN_SENHA', 'fresh2026').encode()
     senha_hash = bcrypt.hashpw(senha, bcrypt.gensalt()).decode()
@@ -159,11 +164,12 @@ def init_db():
     print("Banco criado com sucesso!")
 
 
-def atualizar_cliente(id, nome, whatsapp, email):
+def atualizar_cliente(id, nome, whatsapp, email, instagram=None):
+    """instagram=None mantém o valor atual; '' apaga."""
     conn = get_db()
     conn.execute(
-        "UPDATE clientes SET nome = ?, whatsapp = ?, email = ? WHERE id = ?",
-        (nome, whatsapp, email, id)
+        "UPDATE clientes SET nome = ?, whatsapp = ?, email = ?, instagram = COALESCE(?, instagram) WHERE id = ?",
+        (nome, whatsapp, email, instagram, id)
     )
     conn.commit()
     conn.close()

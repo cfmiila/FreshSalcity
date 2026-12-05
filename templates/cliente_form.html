@@ -18,11 +18,11 @@
       </div>
             <div class="form-group">
         <label for="email">Email</label>
-        <input type="email" id="email" name="email" value="{{ cliente.email if cliente else '' }}">
+        <input type="email" id="email" name="email" value="{{ cliente.email or '' if cliente else '' }}">
       </div>
       <div class="form-group">
         <label for="instagram">Instagram</label>
-        <input type="text" id="instagram" name="instagram" placeholder="@usuario" value="{{ cliente.instagram if cliente else '' }}">
+        <input type="text" id="instagram" name="instagram" placeholder="@usuario" value="{{ cliente.instagram or '' if cliente else '' }}">
       </div>
       <div class="form-group">
         <label for="data_cadastro">Data de cadastro</label>
