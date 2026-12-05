@@ -691,6 +691,15 @@ NOMES_COLUNAS = {
     'descricao': 'Estoque Disponível (Descrição da peça)',
     'preco': 'Valor de revenda',
 }
+DESTINO_COLUNAS = {
+    'codigo': 'código da peça',
+    'descricao': 'descrição',
+    'preco': 'preço de venda',
+}
+# Usado no formulário de upload (estoque.html) para mostrar as colunas esperadas
+app.jinja_env.globals['colunas_importacao'] = [
+    (NOMES_COLUNAS[campo], DESTINO_COLUNAS[campo]) for campo in NOMES_COLUNAS
+]
 
 
 CODIGO_INVALIDO = object()
